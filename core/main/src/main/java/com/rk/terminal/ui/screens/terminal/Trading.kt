@@ -206,9 +206,6 @@ fun TradingView(mainActivityActivity: MainActivity) {
 
                         scope.launch(Dispatchers.IO) {
                             try {
-                                // Ensure helper agents are enabled for web-assisted research
-                                Settings.helper_agent_enabled = true
-                                Settings.researcher_agent_enabled = true
                                 // Prime observations with links to bias the agent's search
                                 val goal = "Trading research for ${if (cur.isBlank()) "crypto" else cur}"
                                 agent.generatePlan(goal)
