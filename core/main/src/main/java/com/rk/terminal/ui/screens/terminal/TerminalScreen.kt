@@ -448,8 +448,8 @@ fun TerminalScreen(
                                 )
                             }
 
-                            // Tabs: Terminal | Files | Editor | Chat
-                            val tabs = remember { mutableStateOf(listOf("Terminal", "Files", "Editor", "Chat")) }
+                            // Tabs: Terminal | Files | Editor | Chat | Trading
+                            val tabs = remember { mutableStateOf(listOf("Terminal", "Files", "Editor", "Chat", "Trading")) }
                             var selectedTab by remember { mutableIntStateOf(0) }
 
                             // React to tab switch bus
@@ -471,6 +471,7 @@ fun TerminalScreen(
                                         1 -> FileManagerPane(mainActivityActivity)
                                         2 -> TextEditorPane(mainActivityActivity)
                                         3 -> ChatPane(mainActivityActivity)
+                                        4 -> TradingPane(mainActivityActivity)
                                     }
                                 },
                                 animation = false
@@ -656,6 +657,14 @@ private fun ChatPane(mainActivityActivity: MainActivity) {
     // Add bottom padding to avoid overlay with system bars/keyboard
     Box(modifier = Modifier.fillMaxSize().navigationBarsPadding().imePadding()) {
         ChatView(mainActivityActivity)
+    }
+}
+
+@Composable
+private fun TradingPane(mainActivityActivity: MainActivity) {
+    // Add bottom padding to avoid overlay with system bars/keyboard
+    Box(modifier = Modifier.fillMaxSize().navigationBarsPadding().imePadding()) {
+        TradingView(mainActivityActivity)
     }
 }
 
