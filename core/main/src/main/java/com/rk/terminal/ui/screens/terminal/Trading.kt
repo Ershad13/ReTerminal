@@ -9,7 +9,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -84,6 +86,8 @@ fun TradingView(mainActivityActivity: MainActivity) {
     // Persistence
     val chatDir = remember(currentTradingId.value) { File(application!!.filesDir, "trading/${currentTradingId.value}").apply { mkdirs() } }
     val historyFile = remember(currentTradingId.value) { File(chatDir, "history.json") }
+    val formFile = remember(currentTradingId.value) { File(chatDir, "form.json") }
+    val responsesDir = remember(currentTradingId.value) { File(chatDir, "responses").apply { mkdirs() } }
 
     fun saveHistory() {
         runCatching {
@@ -92,6 +96,37 @@ fun TradingView(mainActivityActivity: MainActivity) {
                 arr.put(JSONObject().put("role", m.role).put("content", m.content))
             }
             historyFile.writeText(arr.toString(2))
+        }
+    }
+
+    fun saveForm() {
+        runCatching {
+            val obj = JSONObject()
+                .put("currency", currency)
+                .put("links", links)
+                .put("notes", notes)
+                .put("prompt", prompt)
+            formFile.writeText(obj.toString(2))
+        }
+    }
+
+    fun loadForm() {
+        runCatching {
+            if (formFile.exists()) {
+                val obj = JSONObject(formFile.readText())
+                currency = obj.optString("currency", "")
+                links = obj.optString("links", "")
+                notes = obj.optString("notes", "")
+                prompt = obj.optString("prompt", "")
+            }
+        }
+    }
+
+    fun saveAssistantOutputToFile(content: String) {
+        runCatching {
+            if (content.isBlank()) return@runCatching
+            val ts = System.currentTimeMillis()
+            File(responsesDir, "assistant_${ts}.md").writeText(content)
         }
     }
 
@@ -107,6 +142,7 @@ fun TradingView(mainActivityActivity: MainActivity) {
                 }
             }
         }
+        loadForm()
     }
 
     DisposableEffect(messages.size, currentTradingId.value) {
@@ -127,7 +163,7 @@ fun TradingView(mainActivityActivity: MainActivity) {
 
     fun postAssistant(text: String) { messages.add(TradingMessage("assistant", text)) }
 
-    Column(modifier = Modifier.fillMaxSize().navigationBarsPadding().padding(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(modifier = Modifier.fillMaxSize().navigationBarsPadding().imePadding().padding(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         // Header: session switch + hint
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Text(text = "Trading Research", style = MaterialTheme.typography.titleMedium)
@@ -135,11 +171,11 @@ fun TradingView(mainActivityActivity: MainActivity) {
         }
 
         // Inputs card
-        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant), modifier = Modifier.fillMaxWidth().heightIn(min = 260.dp)) {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
                     value = currency,
-                    onValueChange = { currency = it.uppercase() },
+                    onValueChange = { currency = it.uppercase(); saveForm() },
                     singleLine = true,
                     label = { Text("Target digital currency (e.g., BTC, ETH)") },
                     placeholder = { Text("BTC") },
@@ -147,7 +183,7 @@ fun TradingView(mainActivityActivity: MainActivity) {
                 )
                 OutlinedTextField(
                     value = links,
-                    onValueChange = { links = it },
+                    onValueChange = { links = it; saveForm() },
                     singleLine = false,
                     minLines = 2,
                     label = { Text("Links to analyze (comma or newline-separated)") },
@@ -156,7 +192,7 @@ fun TradingView(mainActivityActivity: MainActivity) {
                 )
                 OutlinedTextField(
                     value = notes,
-                    onValueChange = { notes = it },
+                    onValueChange = { notes = it; saveForm() },
                     singleLine = false,
                     minLines = 2,
                     label = { Text("Chart notes / timeframe / indicators / context") },
@@ -165,7 +201,7 @@ fun TradingView(mainActivityActivity: MainActivity) {
                 )
                 OutlinedTextField(
                     value = prompt,
-                    onValueChange = { prompt = it },
+                    onValueChange = { prompt = it; saveForm() },
                     singleLine = false,
                     minLines = 2,
                     label = { Text("Additional instruction (optional)") },
@@ -216,7 +252,11 @@ fun TradingView(mainActivityActivity: MainActivity) {
                                     scope.launch(Dispatchers.Main) { postAssistant(status); saveHistory() }
                                 }
                                 if (!res.answer.isNullOrBlank()) {
-                                    scope.launch(Dispatchers.Main) { postAssistant(res.answer); saveHistory() }
+                                    scope.launch(Dispatchers.Main) {
+                                        postAssistant(res.answer)
+                                        saveHistory()
+                                        saveAssistantOutputToFile(res.answer)
+                                    }
                                 }
 
                                 // As a robust fallback, ask LLM directly with links embedded; agent will curl when needed
@@ -241,6 +281,13 @@ fun TradingView(mainActivityActivity: MainActivity) {
                                         }
                                     }
                                 }
+                                // After stream completes, persist final assistant message to a file
+                                scope.launch(Dispatchers.Main) {
+                                    val final = messages.lastOrNull { it.role == "assistant" }?.content ?: ""
+                                    if (final.isNotBlank() && final != "Researching…") {
+                                        saveAssistantOutputToFile(final)
+                                    }
+                                }
                             } catch (e: Exception) {
                                 scope.launch(Dispatchers.Main) { postAssistant("Error: ${e.message}"); saveHistory() }
                             }
@@ -252,20 +299,18 @@ fun TradingView(mainActivityActivity: MainActivity) {
 
         // Messages
         Card(modifier = Modifier.fillMaxWidth().weight(1f), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-            Column(Modifier.padding(12.dp)) {
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(messages) { msg ->
-                        val isUser = msg.role == "user"
-                        Card(
-                            colors = CardDefaults.cardColors(
-                                containerColor = if (isUser) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
-                                contentColor = if (isUser) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        ) {
-                            Column(Modifier.padding(12.dp)) {
-                                Text(if (isUser) "You" else "Assistant", style = MaterialTheme.typography.labelSmall)
-                                Text(msg.content)
-                            }
+            LazyColumn(modifier = Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(messages) { msg ->
+                    val isUser = msg.role == "user"
+                    Card(
+                        colors = CardDefaults.cardColors(
+                            containerColor = if (isUser) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                            contentColor = if (isUser) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    ) {
+                        Column(Modifier.padding(12.dp)) {
+                            Text(if (isUser) "You" else "Assistant", style = MaterialTheme.typography.labelSmall)
+                            Text(msg.content)
                         }
                     }
                 }
@@ -293,10 +338,22 @@ fun TradingView(mainActivityActivity: MainActivity) {
                                                 showSessionManager = false
                                             }
                                             .padding(8.dp),
-                                        verticalAlignment = Alignment.CenterVertically
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
                                         val isCurrent = cid == currentTradingId.value
-                                        Text(text = if (isCurrent) "$cid (current)" else cid, fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal)
+                                        Text(
+                                            text = if (isCurrent) "$cid (current)" else cid,
+                                            fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        TextButton(onClick = {
+                                            runCatching { File(tradingRoot, cid).deleteRecursively() }
+                                            refreshTradingSessions()
+                                            if (currentTradingId.value == cid) {
+                                                currentTradingId.value = tradingSessions.value.firstOrNull() ?: "trading-$sessionId"
+                                            }
+                                        }) { Text("Delete") }
                                     }
                                 }
                             }
